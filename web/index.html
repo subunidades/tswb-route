@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; media-src blob:">
+<title>TSWB verifier (test page)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Voice recorder</h1>
+  <p>Your recording stays on this device. Nothing is uploaded.</p>
+  <p><button id="record">Record</button></p>
+  <p id="voice-status" role="status">Ready to record.</p>
+  <div id="result" hidden>
+    <audio id="player" controls></audio>
+    <label>Trim start <input type="range" id="start" min="0" max="100" value="0"></label>
+    <label>Trim end <input type="range" id="end" min="0" max="100" value="100"></label>
+    <label><input type="checkbox" id="level" checked> Even out the volume</label>
+    <p><a id="save" download="voice.wav">Save recording</a></p>
+  </div>
+  <h2>Approve with a passkey</h2>
+  <p>This shows that the holder of your passkey approved the clip. It does not prove who is speaking.</p>
+  <p><button id="create">Create passkey</button> <button id="approve">Approve recording</button></p>
+  <p id="fingerprint"></p>
+  <p><a id="save-key" hidden>Save public key</a></p>
+  <p><a id="save-signature" hidden>Save signature</a></p>
+  <h2>Check a recording</h2>
+  <label>Recording (.wav) <input type="file" id="check-audio"></label>
+  <label>Signature (.sig.json) <input type="file" id="check-sig"></label>
+  <label>Signer’s public key (not needed for your own) <input type="file" id="check-key"></label>
+  <p><button id="check">Check recording</button></p>
+  <p id="sign-status" role="status"></p>
+  <h1>TSWB verifier</h1>
+  <p>A test page. Files stay on this device. “Verified” means the file matches the public key
+     <em>you choose</em>, so only use a key you trust.</p>
+  <p><button id="sample" disabled>Try the sample</button>
+     <button id="tamper" disabled>Try a tampered sample</button></p>
+  <h2>Your own files</h2>
+  <label>Signed file (.tswb) <input type="file" id="box"></label>
+  <label>Signature (.sig) <input type="file" id="sig"></label>
+  <label>Public key (public.bin) <input type="file" id="key"></label>
+  <p><button id="verify" disabled>Verify</button></p>
+  <p id="status" role="status">Loading the decoder…</p>
+  <pre id="preview"></pre>
+</main>
+<script src="assets/__RELEASE__/tswb.js"></script>
+<script src="app.js"></script>
+<script src="recorder.js"></script>
+<script src="sign.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+:root { color-scheme: light dark; }
+body { font: 17px/1.5 system-ui, sans-serif; margin: 0; padding: 1rem; }
+main { max-width: 36rem; margin: auto; }
+label { display: block; margin: .75rem 0; }
+audio, input[type=range] { width: 100%; }
+input[type=checkbox] { display: inline; }
+input { display: block; max-width: 100%; }
+button { font: inherit; min-height: 44px; padding: .4rem 1rem; }
+a[hidden] { display: none; }
+#sign-status, #status { font-weight: 600; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
