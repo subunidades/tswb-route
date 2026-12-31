@@ -1,5 +1,5 @@
 // tswb-worker keygen SEED PUBLIC   write a new test key pair
-// tswb-worker                      run jobs; TSWB_SEED=file  TSWB_DB=file
+// tswb-worker                      run jobs; TSWB_SEED=file  TSWB_PUBLIC_KEY=file  TSWB_DB=file
 #include <openssl/rand.h>
 
 #include <chrono>
@@ -48,8 +48,16 @@ int main(int argc, char** argv) {
     std::fputs("usage: tswb-worker [keygen SEED PUBLIC]; set TSWB_SEED\n", stderr);
     return 1;
   }
+  // Clients verify with the trusted public key, so a seed that does not match it must not sign.
+  const char* key_path = std::getenv("TSWB_PUBLIC_KEY");
+  std::ifstream key_file(key_path ? key_path : "", std::ios::binary);
+  const std::vector<std::uint8_t> trusted(std::istreambuf_iterator<char>(key_file), {});
+  if (trusted.size() != tswb::kPublicKeySize || trusted != tswb::mldsa87_public_key(seed)) {
+    std::fputs("set TSWB_PUBLIC_KEY to the public key that matches TSWB_SEED\n", stderr);
+    return 1;
+  }
   const char* db = std::getenv("TSWB_DB");
-  Store store(db ? db : "tswb.db", tswb::mldsa87_public_key(seed),
+  Store store(db ? db : "tswb.db", trusted,
               [] { return std::int64_t(std::time(nullptr)); });
   for (;;) {
     try {

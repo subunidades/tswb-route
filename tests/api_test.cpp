@@ -98,11 +98,45 @@ int main() {
   check("verified download", result.error == tswb::Error::ok && result.artifact.kind == kRouteKind &&
                                  std::string(result.artifact.payload.begin(), result.artifact.payload.end())
                                      .rfind("{\"path\":[\"A\",\"B\",\"C\"]", 0) == 0);
+  const std::string signed_json(result.artifact.payload.begin(), result.artifact.payload.end());
+  check("bound to request",
+        signed_json.find("\"request_sha256\":\"" + digest("A C\nA B 5 0\nB C 5 0\nA C 8 1\n") + "\"") !=
+            std::string::npos);
 
   // A job the worker cannot finish must not block the queue.
   const auto doomed = store.submit(alice, "bad", "A B\nA B 1 0\n");
-  check("bad worker key", run_one(store, Buf(tswb::kSeedSize, 9)) && !run_one(store, seed));
-  check("failed status", store.job(alice, id_of(doomed)).body.find("failed") != std::string::npos);
+  const std::string doomed_id = id_of(doomed);
+  const auto status_of = [&](const std::string& job_id, const char* want) {
+    return store.job(alice, job_id).body.find(want) != std::string::npos;
+  };
+  const Buf wrong(tswb::kSeedSize, 9);
+  const auto later = store.submit(alice, "later", "A B\nA B 2 0\n");
+  run_one(store, wrong);
+  run_one(store, seed);
+  check("error does not stall queue", status_of(id_of(later), "done") && status_of(doomed_id, "queued"));
+  run_one(store, wrong);
+  run_one(store, wrong);
+  check("gives up", status_of(doomed_id, "failed") && !run_one(store, seed));
+  check("same key requeues", store.submit(alice, "bad", "A B\nA B 1 0\n").body == doomed.body &&
+                                 status_of(doomed_id, "queued"));
+  check("then succeeds", run_one(store, seed) && status_of(doomed_id, "done"));
+
+  const auto invalid = store.submit(alice, "junk", "junk");
+  run_one(store, seed);
+  store.submit(alice, "junk2", "junk");
+  check("bad input stays failed", status_of(id_of(invalid), "failed") && !run_one(store, seed));
+
+  const Principal carol{"t3", "carol"};
+  for (int i = 0; i < Store::kMaxQueued; ++i)
+    store.submit(carol, "q" + std::to_string(i), "r" + std::to_string(i));
+  check("queue full", store.submit(carol, "over", "over").status == 429);
+  check("repeat allowed when full", store.submit(carol, "again", "r0").status == 202);
+  check("others unaffected", store.submit(bob, "free", "free").status == 202);
+
+  now += Store::kJobTtl + 1;
+  store.submit(bob, "sweep", "sweep");
+  check("old job removed", store.job(alice, doomed_id).status == 404);
+  check("waiting job kept", store.next().has_value() && store.submit(carol, "x", "x").status == 429);
 
   http.stop();
   server.join();

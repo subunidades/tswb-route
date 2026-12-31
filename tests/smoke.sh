@@ -15,7 +15,13 @@ pids+=($!)
 api=http://127.0.0.1:8080/v1
 for _ in $(seq 50); do curl -s -o /dev/null "$api/jobs" && break; sleep 0.2; done
 kill -0 "${pids[0]}" 2>/dev/null || fail "server did not start"
-TSWB_SEED=seed.key TSWB_DB=t.db "$build/tswb-worker" &
+"$build/tswb-worker" keygen other.key other.bin
+if TSWB_SEED=seed.key TSWB_PUBLIC_KEY=other.bin TSWB_DB=t.db timeout 5 "$build/tswb-worker"; then
+  fail "worker accepted a mismatched key"
+else
+  [ $? = 1 ] || fail "worker ran with a mismatched key"
+fi
+TSWB_SEED=seed.key TSWB_PUBLIC_KEY=public.bin TSWB_DB=t.db "$build/tswb-worker" &
 pids+=($!)
 
 auth="Authorization: Bearer $token"

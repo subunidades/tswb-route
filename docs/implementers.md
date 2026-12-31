@@ -32,7 +32,7 @@ A `done` job also has `container_sha256`, `payload_sha256`, `signature` (hex) an
 
 Errors from the application are `application/problem+json`, with `type` starting
 `urn:tswb:problem:`. Statuses: 400, 401, 404, 409 (same key in progress), 413, 422 (key reused
-with a different body) and 500. The HTTP library may reject a request itself without that body.
+with a different body), 429 (100 jobs already waiting for that subject) and 500. The HTTP library may reject a request itself without that body.
 
 ## Route jobs
 
@@ -40,16 +40,19 @@ The body is text. The first line is `source target`; each further line is a two-
 `node node base_minutes traffic`. Names are 1 to 32 letters, digits, `_` or `-`. Base minutes are
 above 0 and at most 1,000,000, traffic is 0 to 1, and there are at most 10,000 roads.
 
-The signed payload is `{"path":[...],"minutes":m}`. Invalid input or no route gives `failed`.
+The signed payload is `{"path":[...],"minutes":m,"request_sha256":"..."}`. Invalid input or no
+route gives `failed` for good. After 3 server-side errors a job also shows `failed`, and submitting
+the same request again retries it. Finished jobs are deleted 7 days after their last submission
+(at the next submission after that).
 A signature shows the worker produced the file, not that the prediction is accurate.
-It also does not bind the result to the request, so keep the `job_id` with what you sent.
+After verifying, check that `request_sha256` equals the SHA-256 of the exact body you sent.
 
 ## Settings
 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `TSWB_TOKENS` | server | `token:tenant:subject`, comma separated; tokens of 32+ characters |
-| `TSWB_PUBLIC_KEY` | server | raw 2592-byte public key file |
+| `TSWB_PUBLIC_KEY` | both | raw 2592-byte public key file; the worker refuses a seed that does not match |
 | `TSWB_SEED` | worker | raw 32-byte secret seed file |
 | `TSWB_DB` | both | SQLite file, default `tswb.db` |
 

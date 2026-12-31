@@ -18,11 +18,11 @@
 - `result_url` needs the bearer token. It is not a separate short-lived signed URL.
 - `kind` values (design 6.2). Callers must reject kinds they do not know.
 - Real size limits. The defaults in `Limits` are placeholders.
-- Whether `pq-id` (Go, gRPC) stays as the identity service beside the C++ API.
 
 ## Worker
 - It is a separate process, so the HTTP server never holds the signing seed.
-- A failed job is not retried. The same request returns that failed job.
+- Bad input is not retried. Server-side errors are tried 3 times; resubmitting queues the job again.
+- Each subject may have 100 jobs waiting. Finished jobs are kept 7 days.
 
 ## Next
 1. Retrain the route model on real travel data.

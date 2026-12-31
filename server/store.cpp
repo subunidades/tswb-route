@@ -104,7 +104,31 @@ Store::Store(const std::string& path, std::vector<std::uint8_t> public_key, Cloc
        " payload BLOB NOT NULL, sent INTEGER NOT NULL DEFAULT 0);"
        "CREATE TABLE IF NOT EXISTS keys(tenant TEXT, subject TEXT, route TEXT, key TEXT,"
        " request_sha TEXT NOT NULL, response TEXT NOT NULL, expires INTEGER NOT NULL,"
-       " PRIMARY KEY(tenant, subject, route, key));");
+       " PRIMARY KEY(tenant, subject, route, key));"
+       // Separate tables, so databases made by earlier versions keep working.
+       "CREATE TABLE IF NOT EXISTS retries(job_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL);"
+       "CREATE TABLE IF NOT EXISTS seen(job_id TEXT PRIMARY KEY, at INTEGER NOT NULL);");
+  Query(db_, "INSERT OR IGNORE INTO seen SELECT id, ? FROM jobs", {clock_()}).step();
+}
+
+// Records a submission. A job that was given up on goes back in the queue.
+void Store::touch(const std::string& job_id, std::int64_t now) {
+  Query(db_, "INSERT OR REPLACE INTO seen VALUES(?,?)", {job_id, now}).step();
+  Query(db_, "UPDATE outbox SET sent=0 WHERE job_id=? AND sent=3", {job_id}).step();
+  if (sqlite3_changes(db_) == 1) Query(db_, "DELETE FROM retries WHERE job_id=?", {job_id}).step();
+}
+
+// Removes finished jobs nobody has submitted for kJobTtl. Waiting jobs are kept.
+void Store::purge(std::int64_t now) {
+  Query(db_, "DELETE FROM keys WHERE expires <= ?", {now}).step();
+  const std::string old =
+      "SELECT job_id FROM seen WHERE at <= ? AND job_id IN (SELECT job_id FROM outbox WHERE sent<>0)";
+  const std::int64_t before = now - kJobTtl;
+  Query(db_, ("DELETE FROM retries WHERE job_id IN (" + old + ")").c_str(), {before}).step();
+  // outbox references jobs, so it goes first; seen is cleared last.
+  Query(db_, ("DELETE FROM outbox WHERE job_id IN (" + old + ")").c_str(), {before}).step();
+  Query(db_, "DELETE FROM jobs WHERE id NOT IN (SELECT job_id FROM outbox)", {}).step();
+  Query(db_, "DELETE FROM seen WHERE job_id NOT IN (SELECT id FROM jobs)", {}).step();
 }
 
 Store::~Store() { sqlite3_close(db_); }
@@ -140,7 +164,7 @@ Response Store::record(const Principal& who, const std::string& key, const std::
   const std::string route = "POST /v1/jobs";
   const std::int64_t now = clock_();
   Transaction tx(db_);
-  Query(db_, "DELETE FROM keys WHERE expires <= ?", {now}).step();
+  purge(now);
   {
     Query q(db_,
             "SELECT request_sha, response FROM keys WHERE tenant=? AND subject=? AND route=? AND key=?",
@@ -148,7 +172,10 @@ Response Store::record(const Principal& who, const std::string& key, const std::
     if (q.step()) {
       if (q.text(0) != sha)
         return problem(422, "key-reused", "Idempotency-Key was used with a different request");
-      return {202, "application/json", q.text(1)};
+      const std::string saved = q.text(1);
+      touch(saved.substr(11, 32), now);  // {"job_id":"<32 hex>"}
+      tx.commit();
+      return {202, "application/json", saved};
     }
   }
   std::string id;
@@ -158,6 +185,12 @@ Response Store::record(const Principal& who, const std::string& key, const std::
     if (q.step()) id = q.text(0);
   }
   if (id.empty()) {
+    Query waiting(db_,
+                  "SELECT COUNT(*) FROM jobs JOIN outbox ON job_id=id"
+                  " WHERE tenant=? AND subject=? AND sent=0",
+                  {who.tenant, who.subject});
+    if (waiting.step() && std::stoi(waiting.text(0)) >= kMaxQueued)
+      return problem(429, "queue-full", "Too many jobs are waiting; try again later");
     std::uint8_t random[16];
     if (RAND_bytes(random, sizeof random) != 1) throw std::runtime_error("no randomness");
     id = hex(random);
@@ -165,6 +198,7 @@ Response Store::record(const Principal& who, const std::string& key, const std::
           {id, who.tenant, who.subject, sha}).step();
     Query(db_, "INSERT INTO outbox(job_id, payload) VALUES(?,?)", {id, payload}).step();
   }
+  touch(id, now);
   const std::string response = "{\"job_id\":\"" + id + "\"}";
   Query(db_, "INSERT INTO keys VALUES(?,?,?,?,?,?,?)",
         {who.tenant, who.subject, route, key, sha, response, now + kKeyTtl}).step();
@@ -180,7 +214,7 @@ Response Store::job(const Principal& who, const std::string& id) {
           "WHERE id=? AND tenant=? AND subject=?",
           {id, who.tenant, who.subject});
   if (!q.step()) return problem(404, "not-found", "No such job");
-  if (q.text(4) == "2")
+  if (q.text(4) == "2" || q.text(4) == "3")
     return {200, "application/json", "{\"job_id\":\"" + q.text(0) + "\",\"status\":\"failed\"}"};
   if (q.text(1).empty())
     return {200, "application/json", "{\"job_id\":\"" + q.text(0) + "\",\"status\":\"queued\"}"};
@@ -200,7 +234,10 @@ std::optional<std::string> Store::artifact(const Principal& who, const std::stri
 
 std::optional<Queued> Store::next() {
   std::lock_guard lock(db_mutex_);
-  Query q(db_, "SELECT job_id, payload FROM outbox WHERE sent=0 ORDER BY rowid LIMIT 1", {});
+  Query q(db_,
+          "SELECT job_id, payload FROM outbox LEFT JOIN retries USING(job_id) WHERE sent=0"
+          " ORDER BY IFNULL(attempts, 0), outbox.rowid LIMIT 1",
+          {});
   if (!q.step()) return std::nullopt;
   return Queued{q.text(0), q.text(1)};
 }
@@ -208,6 +245,19 @@ std::optional<Queued> Store::next() {
 void Store::fail(const std::string& job_id) {
   std::lock_guard lock(db_mutex_);
   Query(db_, "UPDATE outbox SET sent=2 WHERE job_id=? AND sent=0", {job_id}).step();
+}
+
+void Store::retry(const std::string& job_id) {
+  std::lock_guard lock(db_mutex_);
+  Transaction tx(db_);
+  Query(db_,
+        "INSERT INTO retries VALUES(?, 1) ON CONFLICT(job_id) DO UPDATE SET attempts=attempts+1",
+        {job_id}).step();
+  Query(db_,
+        "UPDATE outbox SET sent=3 WHERE job_id=? AND sent=0 AND"
+        " (SELECT attempts FROM retries WHERE job_id=outbox.job_id) >= ?",
+        {job_id, std::int64_t{kMaxAttempts}}).step();
+  tx.commit();
 }
 
 bool Store::complete(const std::string& job_id, Bytes container, Bytes signature) {

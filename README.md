@@ -27,7 +27,7 @@ Needs CMake, a C++20 compiler, OpenSSL 3.5 or later, zstd, SQLite and curl.
     export TSWB_DB=tswb.db TSWB_PUBLIC_KEY=public.bin
     export TOKEN="$(openssl rand -hex 32)"
     TSWB_TOKENS="$TOKEN:demo:me" build/tswb-server &
-    TSWB_SEED=seed.key build/tswb-worker &
+    TSWB_SEED=seed.key build/tswb-worker &   # also reads TSWB_PUBLIC_KEY
     curl -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: 1" \
       --data-binary $'A E\nA B 5 0.2\nB D 6 0.1\nD E 4 0.9\n' localhost:8080/v1/jobs
 
@@ -48,7 +48,7 @@ The full format and API are in the [implementer's guide](docs/implementers.md).
 
 - TLS, real token issuance and rate limits are not included.
 - The signing seed is a file, which is suitable for testing only.
-- A signature shows the worker made the file, not that the route is accurate, and it does not
-  bind the result to the request.
+- A signature shows the worker made the file, not that the route is accurate. Compare the signed
+  `request_sha256` with what you sent.
 
 License: Apache 2.0.
