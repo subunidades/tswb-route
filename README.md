@@ -44,15 +44,6 @@ The full format and API are in the [implementer's guide](docs/implementers.md).
 | `wasm/`, `web/` | Browser decoder and test page |
 | `tests/` | Unit, API, smoke, model and notebook checks |
 
-## Publishing changes
-
-Zip the project inside a top folder named `tswb-route`, name it `tswb-route.zip` and upload it to
-the repository root. The workflow tests it, then unpacks and commits it. Files are added or
-replaced, never deleted. Edit `.github/workflows/unpack.yml` directly on GitHub.
-
-To publish the test page, set **Settings → Pages → Source** to **GitHub Actions** and add a
-repository variable `PAGES` with the value `true`.
-
 ## Limits
 
 - TLS, real token issuance and rate limits are not included.
