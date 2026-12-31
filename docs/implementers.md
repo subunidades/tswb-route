@@ -71,6 +71,3 @@ Before relying on it:
 - The check runs in the browser. Enforce accounts, permissions and billing on a server.
 - It shows that a key holder approved the file, not who is speaking.
 
-## Publishing changes
-
-See the [README](../README.md#publishing-changes).
